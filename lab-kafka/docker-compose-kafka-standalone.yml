@@ -1,0 +1,95 @@
+# Docker Compose 文件：一键启动 Kafka 环境
+# 使用方式：在项目根目录执行 docker-compose up -d
+
+version: '3.8'
+
+services:
+  # ========================================
+  # Zookeeper - Kafka 依赖的协调服务
+  # Kafka 2.8+ 支持 KRaft 模式去 Zookeeper，但稳定版仍推荐使用 ZK
+  # ========================================
+  zookeeper:
+    image: confluentinc/cp-zookeeper:7.5.0
+    container_name: zookeeper
+    environment:
+      # ZK 的唯一标识
+      ZOOKEEPER_CLIENT_PORT: 2181
+      ZOOKEEPER_TICK_TIME: 2000
+    ports:
+      - "2181:2181"
+    networks:
+      - kafka-net
+
+  # ========================================
+  # Kafka Broker - 消息代理服务器
+  # ========================================
+  kafka:
+    image: confluentinc/cp-kafka:7.5.0
+    container_name: kafka
+    depends_on:
+      - zookeeper
+    ports:
+      # 对外暴露的端口（宿主机访问）
+      - "9092:9092"
+      # 内部通信端口（容器间）
+      - "9093:9093"
+    environment:
+      # ========================================
+      # 核心配置
+      # ========================================
+      # Broker 的唯一标识，集群内不能重复
+      KAFKA_BROKER_ID: 1
+
+      # 连接 Zookeeper
+      KAFKA_ZOOKEEPER_CONNECT: zookeeper:2181
+
+      # ========================================
+      # 监听器配置（重要！容易踩坑）
+      # ========================================
+      # 监听器列表：协议名://主机:端口
+      # PLAINTEXT：明文传输（测试用，生产要 SSL）
+      # 9092 给外部客户端用，9093 给内部用
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: PLAINTEXT:PLAINTEXT,PLAINTEXT_HOST:PLAINTEXT
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka:9093,PLAINTEXT_HOST://localhost:9092
+      KAFKA_INTER_BROKER_LISTENER_NAME: PLAINTEXT
+
+      # ========================================
+      # 副本与可靠性配置
+      # ========================================
+      # Topic 默认分区数（生产建议 3-6 个）
+      KAFKA_NUM_PARTITIONS: 3
+      # 默认副本因子（建议 3，保证高可用）
+      KAFKA_DEFAULT_REPLICATION_FACTOR: 1
+      # 最小同步副本数（acks=all 时至少有多少副本确认）
+      # 比如设为 2，表示至少 2 个副本写入成功
+      KAFKA_MIN_INSYNC_REPLICAS: 1
+
+      # ========================================
+      # 日志配置
+      # ========================================
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
+    networks:
+      - kafka-net
+
+  # ========================================
+  # Kafka UI（可选）- 可视化管理界面
+  # 访问地址：http://localhost:8080
+  # ========================================
+  kafka-ui:
+    image: provectuslabs/kafka-ui:latest
+    container_name: kafka-ui
+    depends_on:
+      - kafka
+    ports:
+      - "8080:8080"
+    environment:
+      KAFKA_CLUSTERS_0_NAME: local-kafka
+      KAFKA_CLUSTERS_0_BOOTSTRAPSERVERS: kafka:9093
+    networks:
+      - kafka-net
+
+networks:
+  kafka-net:
+    driver: bridge

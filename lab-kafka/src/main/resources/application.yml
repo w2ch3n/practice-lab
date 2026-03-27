@@ -1,0 +1,133 @@
+server:
+  port: 8081
+
+spring:
+  application:
+    name: lab-kafka
+
+  # ========================================
+  # Kafka 配置（生产级配置详解）
+  # ========================================
+  kafka:
+    # 【Bootstrap Servers】
+    # Kafka 集群地址，多个用逗号分隔
+    # 这里连接 Docker 启动的 Kafka
+    # bootstrap-servers: localhost:9092
+    bootstrap-servers: localhost:19092,localhost:29092,localhost:39092
+
+    # ========================================
+    # 生产者配置
+    # ========================================
+    producer:
+      # 【Key 序列化器】
+      # 消息的 key 用于分区选择，常用 String 或 Long 类型
+      # 选择 StringSerializer 是因为大多数场景 key 是字符串（如订单ID）
+      key-serializer: org.apache.kafka.common.serialization.StringSerializer
+
+      # 【Value 序列化器】
+      # 消息体的序列化方式，这里用字符串，实际生产常用 JSON
+      value-serializer: org.apache.kafka.common.serialization.StringSerializer
+
+      # 【acks - 消息可靠性核心参数】
+      # 0：生产者不等待任何确认，最快但可能丢消息（不推荐）
+      # 1：Leader 确认后即返回，可能丢消息（Leader 挂了但 Follower 还没同步）
+      # all/-1：Leader 和所有 ISR 副本都确认才返回，最可靠但最慢
+      # 生产环境推荐 all，配合 min.insync.replicas 使用
+      acks: all
+
+      # 【重试次数】
+      # 发送失败时的重试次数，Spring Kafka 默认值很大（Integer.MAX_VALUE）
+      # 重试可以解决网络抖动、Leader 切换等临时性问题
+      # 注意：重试可能导致消息乱序，需要配合 max.in.flight.requests.per.connection
+      retries: 3
+
+      # 【批量发送大小（字节）】
+      # Producer 会把多条消息攒成一个批次发送，提高吞吐量
+      # 16KB 是一个平衡点，太大增加延迟，太小降低吞吐
+      batch-size: 16384
+
+      # 【批量等待时间（毫秒）】
+      # 等待多久攒够一批再发送，0 表示有消息就发
+      # 如果追求高吞吐可设为 5-10ms，追求低延迟设为 0
+      buffer-memory: 33554432
+
+      # 【单连接最大未确认请求数】
+      # 限制 Producer 在收到响应前能发送的消息数
+      # 如果需要严格顺序，必须设为 1，否则重试可能乱序
+      # 如果开启幂等，可以设为 5，幂等会帮我们处理顺序问题
+      properties:
+        max.in.flight.requests.per.connection: 5
+
+      # 【幂等性开关】- 重要！
+      # 开启后，Producer 会为每条消息分配序列号，Broker 去重
+      # 即使重试，同一条消息也只会被写入一次
+      # 生产环境必须开启！它能解决"恰好一次"语义的核心问题
+      # 注意：开启后 max.in.flight.requests.per.connection 可以放宽
+      enabled-idempotence: true
+
+    # ========================================
+    # 消费者配置
+    # ========================================
+    consumer:
+      # 【消费者组 ID】- 核心概念！
+      # 同一个 Group 下的消费者共同消费 Topic，实现负载均衡
+      # 不同 Group 可以分别消费同一 Topic，实现"广播"
+      # 这个 ID 必须有意义，建议格式：应用名-功能名
+      group-id: lab-kafka-consumer-group
+
+      # 【Key 反序列化器】
+      # 必须和生产者的序列化器对应
+      key-deserializer: org.apache.kafka.common.serialization.StringDeserializer
+
+      # 【Value 反序列化器】
+      value-deserializer: org.apache.kafka.common.serialization.StringDeserializer
+
+      # 【自动提交位移开关】- 生产慎用！
+      # true：消费者定期自动提交 offset，可能丢消息或重复消费
+      # false：手动提交，推荐！可以更精确控制消费进度
+      # 实际生产建议手动提交，在业务处理成功后再提交
+      enable-auto-commit: false
+
+      # 【自动提交间隔】
+      # 如果开启自动提交，每隔多久提交一次 offset
+      # 只有 enable-auto-commit=true 时才生效
+      auto-commit-interval: 1000
+
+      # 【无位移时的消费策略】
+      # earliest：从最早的记录开始消费（新消费者从头消费）
+      # latest：从最新的记录开始消费（只消费新产生的消息）
+      # none：抛异常，需要手动指定起始位置
+      # 测试学习用 earliest，生产环境要看业务需求
+      auto-offset-reset: earliest
+
+      # 【单次 poll 最大拉取消息数】
+      # 控制消费者每次拉取的消息量，避免一次拉太多处理不过来
+      # 默认 500，如果单条消息处理很慢，可以调小这个值
+      max-poll-records: 100
+
+    # ========================================
+    # 监听器配置（Spring Kafka 特有）
+    # ========================================
+    listener:
+      # 【消费模式】
+      # BATCH：批量消费，一次传递一批消息给方法
+      # RECORD：单条消费，一次传递一条消息
+      # 批量模式吞吐更高，但需要业务支持批量处理
+      type: single
+
+      # 【手动提交模式】
+      # RECORD：每条记录处理后自动提交
+      # BATCH：每批消息处理后自动提交
+      # TIME：间隔提交
+      # COUNT：累计提交
+      # MANUAL：手动提交（推荐用于关键业务）
+      # MANUAL_IMMEDIATE：立即手动提交
+      ack-mode: manual
+
+# ========================================
+# 日志配置（方便观察 Kafka 行为）
+# ========================================
+#logging:
+#  level:
+#    org.apache.kafka: INFO
+#    org.springframework.kafka: DEBUG
